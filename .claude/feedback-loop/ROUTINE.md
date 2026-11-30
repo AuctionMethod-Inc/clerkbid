@@ -126,13 +126,15 @@ code>` as its last line, so the content is not lost.
    post also mentions Shane (`<@U0A28QBR9NE>`), so he knows there is
    something to test.
 
-   Shane's findings. Before you push to a PR or post a "ready" on it, read
-   every reply from Shane in its thread that you have not yet answered. A
-   failure he reports, or a change he asks for to this item, is a fix to make
-   on this PR, in the same push as any other fix. When you have dealt with a
-   reply, answer it in the thread ("Fixed in <sha>: ..."), so the next run
-   knows it was handled. A pass from him is recorded in the next "ready"
-   post. A push made for him follows the same wait as any other: post
+   Shane's findings. On every run, for every PR you steward, read every reply
+   from Shane in its thread that you have not yet answered, whether or not the
+   PR otherwise needs a push, and including PRs that already have a "ready"
+   post. A failure he reports, or a change he asks for to this item, is a fix
+   to make on this PR, in the same push as any other fix. Until you have
+   answered it, do not post a "ready" on that PR and do not merge it in step
+   4. Answer in the thread when you have dealt with a reply ("Fixed in
+   <sha>: ..."), so the next run knows it was handled. A pass from him is
+   recorded in the next "ready" post. A push made for him follows the same wait as any other: post
    "ready" only once CI is green and Claude Code Review has finished on the
    new head (or the 2-hour fallback). If his request goes beyond the item or
    into the ask-first list, post it as a proposal for Daniel or Killian and
@@ -140,7 +142,8 @@ code>` as its last line, so the content is not lost.
 
 4. **Merge approved PRs.** For each PR whose thread has an approval typed by a
    person (anyone in the channel; not an app post)
-   after your latest "ready" post: re-run the latest
+   after your latest "ready" post, and Shane has no unanswered failure or
+   change request on it: re-run the latest
    `slack-approval` workflow run for that PR (GitHub Actions "re-run"), wait
    for it, and if it and `ci` are green, squash-merge. Then post
    `shipped <sha> to production at <time ET>. https://clerkbid.com`, close the
