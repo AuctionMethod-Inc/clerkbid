@@ -65,6 +65,14 @@ or the approval said "now" (only Daniel or Killian can skip the window; from
 anyone else "approve now" waits for it). Re-run the check right before
 merging; it evaluates the window at run time.
 
+Fast path: if every file a PR changes is on the `FASTPATH_PATHS` list in
+`.github/workflows/slack-approval.yml`, the check passes with no Slack thread,
+approval or window. The list is deliberately small and excludes anything the
+app serves, this file, `.claude/`, `.github/` and `scripts/`. It exists for
+back-end, non-critical changes that need no testing. Never widen it, or put
+other files in a PR hoping it qualifies; widening it is a gate change (own PR,
+Slack approval). Customer feedback never uses the fast path.
+
 ## Hard rules
 
 - Never push to `main` directly. Never force-push. Never change branch
