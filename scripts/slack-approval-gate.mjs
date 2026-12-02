@@ -278,7 +278,73 @@ export function decide(p) {
 }
 
 // ---------------------------------------------------------------------------
+// Fast path: a PR that changes only allowlisted files needs no Slack approval.
+//
+// The allowlist (FASTPATH_PATHS) lives in the workflow file, which is read from
+// main, so widening it is itself a gated PR. Entries ending in "/" match a
+// folder, anything else matches one exact file. Every changed file, and the
+// old name of every renamed file, must match. An empty list turns the fast
+// path off. Anything unexpected (API error, head moved, huge PR) falls back to
+// the normal Slack approval; it never passes by accident.
+
+/** Repo-relative path, or null if it could be used to escape or confuse a match. */
+export function normalizePath(p) {
+  if (typeof p !== "string" || !p) return null;
+  if (p.startsWith("/") || p.includes("\\") || p.includes("\0")) return null;
+  const parts = p.split("/");
+  if (parts.some((s) => s === "" || s === "." || s === "..")) return null;
+  return parts.join("/");
+}
+
+export function parseFastPaths(s) {
+  return String(s ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+function pathAllowed(path, allowed) {
+  const p = normalizePath(path);
+  if (!p) return false;
+  return allowed.some((a) => (a.endsWith("/") ? p.startsWith(a) && p.length > a.length : p === a));
+}
+
+/**
+ * @param {object} p
+ * @param {Array<{filename:string, previous_filename?:string}>} p.files changed files of the PR
+ * @param {string[]} p.allowed parsed FASTPATH_PATHS
+ * @param {boolean} [p.truncated] the file list may be incomplete
+ */
+export function fastPathDecision({ files, allowed, truncated }) {
+  if (!allowed?.length) return { ok: false, reason: "fast path is off (no FASTPATH_PATHS)" };
+  if (truncated) return { ok: false, reason: "file list may be incomplete" };
+  if (!files?.length) return { ok: false, reason: "no changed files" };
+  for (const f of files) {
+    if (!pathAllowed(f.filename, allowed)) {
+      return { ok: false, reason: `${f.filename} is not on the fast-path list` };
+    }
+    if (f.previous_filename && !pathAllowed(f.previous_filename, allowed)) {
+      return { ok: false, reason: `${f.previous_filename} (renamed) is not on the fast-path list` };
+    }
+  }
+  return { ok: true, reason: `only fast-path files changed (${files.length})` };
+}
+
+const FILES_PAGE = 100;
+const FILES_MAX_PAGES = 30; // GitHub lists at most 3000 files per PR
+
+// ---------------------------------------------------------------------------
 // I/O
+
+async function prFiles(repo, number, token) {
+  const out = [];
+  for (let page = 1; page <= FILES_MAX_PAGES; page++) {
+    const batch = await ghJson(`/repos/${repo}/pulls/${number}/files?per_page=${FILES_PAGE}&page=${page}`, token);
+    out.push(...batch);
+    if (batch.length < FILES_PAGE) return { files: out, truncated: false };
+  }
+  return { files: out, truncated: true };
+}
 
 async function ghJson(path, token) {
   const res = await fetch(`https://api.github.com${path}`, {
@@ -337,6 +403,32 @@ async function main() {
   }
 
   const pr = await ghJson(`/repos/${env.GITHUB_REPOSITORY}/pulls/${env.PR_NUMBER}`, env.GITHUB_TOKEN);
+
+  // Fast path first. Any problem here just means "not fast path".
+  const fastPaths = parseFastPaths(env.FASTPATH_PATHS);
+  if (fastPaths.length) {
+    try {
+      if (pr.head?.sha?.toLowerCase() !== env.HEAD_SHA.toLowerCase()) {
+        console.log("fast path skipped: the PR head moved since this run started");
+      } else {
+        const { files, truncated } = await prFiles(env.GITHUB_REPOSITORY, env.PR_NUMBER, env.GITHUB_TOKEN);
+        const fast = fastPathDecision({ files, allowed: fastPaths, truncated });
+        console.log(`fast path: ${fast.ok ? "yes" : "no"} — ${fast.reason}`);
+        if (fast.ok) {
+          const line = `slack-approval: PASS (fast path) — ${fast.reason}`;
+          console.log(line);
+          if (env.GITHUB_STEP_SUMMARY) {
+            const { appendFile } = await import("node:fs/promises");
+            await appendFile(env.GITHUB_STEP_SUMMARY, `${line}\n`);
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      console.log(`fast path skipped: ${e.message}`);
+    }
+  }
+
   const ref = parseThreadRef(pr.body);
   if (!ref) {
     return block('PR body has no "slack-thread: <channel>/<ts>" line.');
