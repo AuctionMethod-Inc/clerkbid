@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Search } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Header } from "@/components/layout/Header";
 import { Button } from "@/components/ui/Button";
@@ -26,18 +27,25 @@ import {
   openPdfInNewTab,
 } from "@/lib/services/invoicePdf";
 import { liveQueryGuard } from "@/lib/dexie/liveQueryGuard";
+import { formatCurrency } from "@/lib/utils/formatCurrency";
+import {
+  exactInvoiceMatches,
+  filterInvoices,
+  summarizeInvoices,
+  type InvoiceStatusFilter,
+} from "@/lib/invoices/invoiceListView";
 
 const linkSecondary =
   "inline-flex items-center justify-center gap-2 rounded-lg border border-navy/15 bg-surface px-4 py-2 text-sm font-medium text-ink transition hover:border-navy/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-500 dark:focus-visible:ring-offset-slate-950";
-
-type Filter = "all" | "unpaid" | "paid";
 
 export default function InvoicesPage() {
   const { db, ready: dbReady } = useUserDb();
   const { currentEvent, currentEventId } = useCurrentEvent();
   const { showToast } = useToast();
   const { scheduleCloudPush } = useCloudSync();
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<InvoiceStatusFilter>("all");
+  const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [detailInv, setDetailInv] = useState<InvoiceWithBidder | null>(null);
   const [payInv, setPayInv] = useState<InvoiceWithBidder | null>(null);
 
@@ -67,11 +75,59 @@ export default function InvoicesPage() {
     [currentEventId, dbReady, db]
   );
 
-  const filteredRows = useMemo(() => {
-    if (!invoiceRows) return [];
-    if (filter === "all") return invoiceRows;
-    return invoiceRows.filter((i) => i.status === filter);
-  }, [invoiceRows, filter]);
+  const filteredRows = useMemo(
+    () => (invoiceRows ? filterInvoices(invoiceRows, filter, search) : []),
+    [invoiceRows, filter, search]
+  );
+
+  const summary = useMemo(
+    () => summarizeInvoices(invoiceRows ?? []),
+    [invoiceRows]
+  );
+
+  // "/" jumps to the search box from anywhere on the page, unless the cashier
+  // is already typing in a field or a dialog is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (detailInv != null || payInv != null) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailInv, payInv]);
+
+  /** Enter in the search box opens the invoice when the match is unambiguous. */
+  function openFromSearch() {
+    const exact = exactInvoiceMatches(filteredRows, search);
+    const target =
+      exact.length === 1
+        ? exact[0]
+        : filteredRows.length === 1
+          ? filteredRows[0]
+          : undefined;
+    if (target) {
+      setDetailInv(target);
+    } else if (search.trim()) {
+      showToast({
+        kind: "info",
+        message:
+          filteredRows.length === 0
+            ? "No invoice matches that search."
+            : `${filteredRows.length} invoices match. Pick one from the list.`,
+      });
+    }
+  }
 
   const pendingBidders = useLiveQuery(
     async () =>
@@ -247,23 +303,108 @@ export default function InvoicesPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <label
-          htmlFor="inv-filter"
-          className="text-sm font-medium text-ink dark:text-slate-200"
+      {invoiceRows && invoiceRows.length > 0 ? (
+        <dl
+          className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3"
+          aria-label="Invoice totals for this event"
         >
-          Show
-        </label>
-        <select
-          id="inv-filter"
-          className="rounded-lg border border-navy/20 bg-white px-3 py-2 text-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value as Filter)}
-        >
-          <option value="all">All</option>
-          <option value="unpaid">Unpaid</option>
-          <option value="paid">Paid</option>
-        </select>
+          <div className="rounded-xl border border-gold/30 bg-amber-50/40 px-4 py-3 dark:border-amber-900/50 dark:bg-amber-950/30">
+            <dt className="text-xs font-medium uppercase tracking-wide text-muted">
+              Outstanding
+            </dt>
+            <dd className="mt-1 font-mono text-xl font-semibold text-navy dark:text-amber-100">
+              {formatCurrency(summary.outstanding, sym)}
+            </dd>
+            <dd className="text-xs text-muted">
+              {summary.unpaidCount} unpaid
+            </dd>
+          </div>
+          <div className="rounded-xl border border-navy/10 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900">
+            <dt className="text-xs font-medium uppercase tracking-wide text-muted">
+              Collected
+            </dt>
+            <dd className="mt-1 font-mono text-xl font-semibold text-navy dark:text-slate-100">
+              {formatCurrency(summary.collected, sym)}
+            </dd>
+            <dd className="text-xs text-muted">{summary.paidCount} paid</dd>
+          </div>
+          <div className="col-span-2 rounded-xl border border-navy/10 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900 sm:col-span-1">
+            <dt className="text-xs font-medium uppercase tracking-wide text-muted">
+              Invoices
+            </dt>
+            <dd className="mt-1 font-mono text-xl font-semibold text-navy dark:text-slate-100">
+              {summary.count}
+            </dd>
+            <dd className="text-xs text-muted">
+              {pendingBidders && pendingBidders.length > 0
+                ? `${pendingBidders.length} bidder${pendingBidders.length === 1 ? "" : "s"} not invoiced yet`
+                : "All sales invoiced"}
+            </dd>
+          </div>
+        </dl>
+      ) : null}
+
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <div className="min-w-[16rem] flex-1">
+          <label
+            htmlFor="inv-search"
+            className="mb-1 block text-sm font-medium text-ink dark:text-slate-200"
+          >
+            Find an invoice
+          </label>
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+              aria-hidden
+            />
+            <input
+              ref={searchRef}
+              id="inv-search"
+              type="search"
+              placeholder="Paddle, name or invoice #"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  openFromSearch();
+                } else if (e.key === "Escape" && search) {
+                  e.preventDefault();
+                  setSearch("");
+                }
+              }}
+              autoComplete="off"
+              aria-describedby="inv-search-hint"
+              className="w-full rounded-lg border border-navy/20 bg-white py-2 pl-9 pr-3 font-mono text-base text-ink placeholder:text-muted focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 sm:text-sm"
+            />
+          </div>
+          <p id="inv-search-hint" className="mt-1 hidden text-xs text-muted sm:block">
+            Press / to search, Enter to open the match, Esc to clear.
+          </p>
+        </div>
+        <div>
+          <label
+            htmlFor="inv-filter"
+            className="mb-1 block text-sm font-medium text-ink dark:text-slate-200"
+          >
+            Show
+          </label>
+          <select
+            id="inv-filter"
+            className="rounded-lg border border-navy/20 bg-white px-3 py-2 text-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as InvoiceStatusFilter)}
+          >
+            <option value="all">All</option>
+            <option value="unpaid">Unpaid</option>
+            <option value="paid">Paid</option>
+          </select>
+        </div>
+        {invoiceRows && (search.trim() || filter !== "all") ? (
+          <p className="pb-2 text-sm text-muted" aria-live="polite">
+            Showing {filteredRows.length} of {invoiceRows.length}
+          </p>
+        ) : null}
       </div>
 
       {pendingBidders && pendingBidders.length > 0 ? (
@@ -308,6 +449,13 @@ export default function InvoicesPage() {
           onRowClick={(inv) => setDetailInv(inv)}
           onPrint={(inv) => void handlePrint(inv)}
           onMarkPaid={(inv) => setPayInv(inv)}
+          emptyMessage={
+            invoiceRows.length === 0
+              ? "No invoices yet. Generate them once sales are recorded."
+              : search.trim()
+                ? "No invoices match that search."
+                : "No invoices match this filter."
+          }
         />
       )}
 

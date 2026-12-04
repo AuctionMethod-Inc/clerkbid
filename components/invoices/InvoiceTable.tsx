@@ -1,15 +1,29 @@
 "use client";
 
-import { FileText, CreditCard } from "lucide-react";
-import type { Bidder, Invoice } from "@/lib/db";
+import { useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, FileText, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { formatDateOnly } from "@/lib/utils/formatDate";
 import { PAYMENT_METHODS } from "@/lib/utils/constants";
 import { invoiceRowKey, ResaleFlag } from "@/components/invoices/ResaleFlag";
+import {
+  sortInvoices,
+  type InvoiceListRow,
+  type InvoiceSortKey,
+  type SortDir,
+} from "@/lib/invoices/invoiceListView";
 
-export type InvoiceWithBidder = Invoice & { bidder?: Bidder };
+export type InvoiceWithBidder = InvoiceListRow;
+
+/** Money and number columns start largest-first; text columns A to Z. */
+const DESC_FIRST: ReadonlySet<InvoiceSortKey> = new Set<InvoiceSortKey>([
+  "subtotal",
+  "buyersPremium",
+  "tax",
+  "total",
+]);
 
 function paymentLabel(value: string | undefined): string {
   if (!value) return "—";
@@ -22,14 +36,65 @@ export function InvoiceTable({
   onRowClick,
   onPrint,
   onMarkPaid,
+  emptyMessage = "No invoices match this filter.",
 }: {
   rows: InvoiceWithBidder[];
   currencySymbol: string;
   onRowClick: (inv: InvoiceWithBidder) => void;
   onPrint: (inv: InvoiceWithBidder) => void;
   onMarkPaid: (inv: InvoiceWithBidder) => void;
+  emptyMessage?: string;
 }) {
   const sym = currencySymbol;
+  const [sortKey, setSortKey] = useState<InvoiceSortKey>("invoiceNumber");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
+
+  const sorted = useMemo(
+    () => sortInvoices(rows, sortKey, sortDir),
+    [rows, sortKey, sortDir]
+  );
+
+  function toggleSort(key: InvoiceSortKey) {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir(DESC_FIRST.has(key) ? "desc" : "asc");
+    }
+  }
+
+  const th = (
+    key: InvoiceSortKey,
+    label: string,
+    align: "left" | "right" = "left"
+  ) => {
+    const active = sortKey === key;
+    const Arrow = sortDir === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <th
+        scope="col"
+        aria-sort={
+          active ? (sortDir === "asc" ? "ascending" : "descending") : "none"
+        }
+        className={`px-3 py-2 ${align === "right" ? "text-right" : "text-left"}`}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSort(key)}
+          className={`inline-flex items-center gap-1 rounded font-semibold text-navy hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-navy dark:text-slate-200 ${
+            align === "right" ? "flex-row-reverse" : ""
+          }`}
+        >
+          {label}
+          {active ? (
+            <Arrow className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <span className="inline-block h-3.5 w-3.5" aria-hidden />
+          )}
+        </button>
+      </th>
+    );
+  };
 
   return (
     <div
@@ -40,44 +105,37 @@ export function InvoiceTable({
       <table className="w-full min-w-[720px] text-sm sm:min-w-[880px] md:min-w-[980px]">
         <thead className="border-b border-navy/10 bg-surface dark:border-slate-700 dark:bg-slate-800/80">
           <tr>
-            <th className="px-3 py-2 text-left font-semibold text-navy dark:text-slate-200">
-              Invoice #
-            </th>
-            <th className="px-3 py-2 text-left font-semibold text-navy dark:text-slate-200">
-              Bidder
-            </th>
-            <th className="px-3 py-2 text-right font-semibold text-navy dark:text-slate-200">
-              Hammer
-            </th>
-            <th className="px-3 py-2 text-right font-semibold text-navy dark:text-slate-200">
-              Buyer prem.
-            </th>
-            <th className="px-3 py-2 text-right font-semibold text-navy dark:text-slate-200">
-              Tax
-            </th>
-            <th className="px-3 py-2 text-right font-semibold text-navy dark:text-slate-200">
-              Total
-            </th>
-            <th className="px-3 py-2 text-left font-semibold text-navy dark:text-slate-200">
-              Status
-            </th>
-            <th className="px-3 py-2 text-left font-semibold text-navy dark:text-slate-200">
+            {th("invoiceNumber", "Invoice #")}
+            {th("paddle", "Paddle")}
+            {th("bidder", "Bidder")}
+            {th("subtotal", "Hammer", "right")}
+            {th("buyersPremium", "Buyer prem.", "right")}
+            {th("tax", "Tax", "right")}
+            {th("total", "Total", "right")}
+            {th("status", "Status")}
+            <th
+              scope="col"
+              className="px-3 py-2 text-left font-semibold text-navy dark:text-slate-200"
+            >
               Payment
             </th>
-            <th className="px-3 py-2 text-right font-semibold text-navy dark:text-slate-200">
+            <th
+              scope="col"
+              className="px-3 py-2 text-right font-semibold text-navy dark:text-slate-200"
+            >
               Actions
             </th>
           </tr>
         </thead>
         <tbody className="divide-y divide-navy/10 dark:divide-slate-700">
-          {rows.length === 0 ? (
+          {sorted.length === 0 ? (
             <tr>
-              <td colSpan={9} className="px-3 py-8 text-center text-muted">
-                No invoices match this filter.
+              <td colSpan={10} className="px-3 py-8 text-center text-muted">
+                {emptyMessage}
               </td>
             </tr>
           ) : (
-            rows.map((inv) => (
+            sorted.map((inv) => (
               <tr
                 key={invoiceRowKey(inv)}
                 className="cursor-pointer hover:bg-surface/60 dark:hover:bg-slate-800/60"
@@ -86,6 +144,13 @@ export function InvoiceTable({
                 <td className="px-3 py-2 font-mono font-medium text-navy dark:text-slate-200">
                   {inv.invoiceNumber}
                 </td>
+                <td className="px-3 py-2 font-mono">
+                  {inv.bidder ? (
+                    `#${inv.bidder.paddleNumber}`
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
+                </td>
                 <td className="px-3 py-2">
                   {inv.bidder ? (
                     <span className="inline-flex items-center gap-1.5">
@@ -93,9 +158,6 @@ export function InvoiceTable({
                         {inv.bidder.firstName} {inv.bidder.lastName}
                       </span>
                       <ResaleFlag resaleNumber={inv.bidder.resaleNumber} />
-                      <span className="font-mono text-xs text-muted">
-                        #{inv.bidder.paddleNumber}
-                      </span>
                     </span>
                   ) : (
                     <span className="text-muted">—</span>
