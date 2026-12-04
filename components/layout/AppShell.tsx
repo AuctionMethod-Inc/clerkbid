@@ -7,11 +7,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { PoweredByFooter } from "./PoweredByFooter";
 import { HeaderStatusIcons } from "./HeaderStatusIcons";
 import { DisplayPrefsProvider } from "@/components/providers/DisplayPrefsProvider";
+import { contentMaxWidthClass } from "@/components/layout/contentWidth";
 
 export function AppShell({
   children,
@@ -21,6 +23,7 @@ export function AppShell({
   topBanner?: ReactNode;
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const maxWidth = contentMaxWidthClass(usePathname());
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   const closeSidebar = useCallback(() => {
@@ -92,11 +95,11 @@ export function AppShell({
           </div>
           <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-4 sm:p-6 md:p-8 lg:p-10">
             {topBanner ? (
-              <div className="mx-auto mb-4 w-full min-w-0 max-w-6xl">
+              <div className={`mx-auto mb-4 w-full min-w-0 ${maxWidth}`}>
                 {topBanner}
               </div>
             ) : null}
-            <div className="mx-auto w-full min-w-0 max-w-6xl">{children}</div>
+            <div className={`mx-auto w-full min-w-0 ${maxWidth}`}>{children}</div>
           </main>
           <PoweredByFooter />
         </div>
