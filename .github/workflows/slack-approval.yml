@@ -79,6 +79,16 @@ jobs:
           NOW_USERS: U2QG6THFA,U04T8JF0G0P
           # The gate only reads threads in this channel.
           ALLOWED_CHANNEL: C0C9HLJ9H3Q
+          # Fast path: a PR whose every changed file is listed here passes with
+          # no Slack thread, approval or deploy window. Comma-separated repo
+          # paths; a trailing "/" means a whole folder, otherwise one exact
+          # file. Deliberately excluded: anything the app serves
+          # (docs/clerkbid_help.md, terms/), the agent's own rules and
+          # automation (CLAUDE.md, .claude/), the gate (.github/, scripts/) and
+          # the design doc for the gate (docs/FEEDBACK_LOOP_PLAN.md). Widening
+          # this list is a change to this file, so it is itself gated. Empty
+          # turns the fast path off.
+          FASTPATH_PATHS: "docs/FEATURES.md,docs/SYNC_OPS.md"
           WINDOW_TZ: America/New_York
           WINDOW_START: "23:30"
           WINDOW_END: "06:00"
