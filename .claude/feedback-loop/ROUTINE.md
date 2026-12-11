@@ -141,9 +141,9 @@ code>` as its last line, so the content is not lost.
    do not build it.
 
 4. **Merge approved PRs.** For each PR whose thread has an approval typed by a
-   person (anyone in the channel; not an app post)
-   after your latest "ready" post, and Shane has no unanswered failure or
-   change request on it: re-run the latest
+   person on the approver list (Killian, Daniel, Dennis or Nate, checked by Slack
+   user ID; not an app post) after your latest "ready" post, and Shane has no
+   unanswered failure or change request on it: re-run the latest
    `slack-approval` workflow run for that PR (GitHub Actions "re-run"), wait
    for it, and if it and `ci` are green, squash-merge. Then post
    `shipped <sha> to production at <time ET>. https://clerkbid.com`, close the
