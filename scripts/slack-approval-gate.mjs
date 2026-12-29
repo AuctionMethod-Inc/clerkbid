@@ -330,20 +330,32 @@ export function fastPathDecision({ files, allowed, truncated }) {
   return { ok: true, reason: `only fast-path files changed (${files.length})` };
 }
 
-const FILES_PAGE = 100;
-const FILES_MAX_PAGES = 30; // GitHub lists at most 3000 files per PR
+// The compare API lists at most 300 changed files.
+const COMPARE_MAX_FILES = 300;
+
+/**
+ * Whether this PR may be judged by its files at all. The check result is
+ * recorded on the head commit and outlives a change of base branch, so only a
+ * PR into the default branch qualifies. A PR with a Slack thread or the
+ * feedback label keeps the normal approval, so holds and the window apply.
+ * @returns {string|null} why the fast path does not apply, or null
+ */
+export function fastPathBlocker(pr) {
+  const main = pr?.base?.repo?.default_branch;
+  if (!main || pr.base.ref !== main) return "the PR does not target the default branch";
+  if (parseThreadRef(pr.body)) return "the PR has a Slack thread";
+  if (pr.labels?.some((l) => l.name === "feedback")) return "the PR is labeled feedback";
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // I/O
 
-async function prFiles(repo, number, token) {
-  const out = [];
-  for (let page = 1; page <= FILES_MAX_PAGES; page++) {
-    const batch = await ghJson(`/repos/${repo}/pulls/${number}/files?per_page=${FILES_PAGE}&page=${page}`, token);
-    out.push(...batch);
-    if (batch.length < FILES_PAGE) return { files: out, truncated: false };
-  }
-  return { files: out, truncated: true };
+// Pinned to commit SHAs, so a push while this runs cannot change the answer.
+async function changedFiles(repo, baseSha, headSha, token) {
+  const j = await ghJson(`/repos/${repo}/compare/${baseSha}...${headSha}`, token);
+  const files = j.files ?? [];
+  return { files, truncated: files.length >= COMPARE_MAX_FILES };
 }
 
 async function ghJson(path, token) {
@@ -408,10 +420,16 @@ async function main() {
   const fastPaths = parseFastPaths(env.FASTPATH_PATHS);
   if (fastPaths.length) {
     try {
-      if (pr.head?.sha?.toLowerCase() !== env.HEAD_SHA.toLowerCase()) {
-        console.log("fast path skipped: the PR head moved since this run started");
+      const blocker = fastPathBlocker(pr);
+      if (blocker) {
+        console.log(`fast path skipped: ${blocker}`);
       } else {
-        const { files, truncated } = await prFiles(env.GITHUB_REPOSITORY, env.PR_NUMBER, env.GITHUB_TOKEN);
+        const { files, truncated } = await changedFiles(
+          env.GITHUB_REPOSITORY,
+          pr.base.sha,
+          env.HEAD_SHA,
+          env.GITHUB_TOKEN,
+        );
         const fast = fastPathDecision({ files, allowed: fastPaths, truncated });
         console.log(`fast path: ${fast.ok ? "yes" : "no"} — ${fast.reason}`);
         if (fast.ok) {

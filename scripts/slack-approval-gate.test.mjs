@@ -3,6 +3,7 @@ import {
   channelAllowed,
   classifyApproverMessage,
   decide,
+  fastPathBlocker,
   fastPathDecision,
   inDeployWindow,
   normalizePath,
@@ -865,5 +866,28 @@ describe("fast path", () => {
     ]) {
       expect(fastPathDecision({ files: [f(p)], allowed: parseFastPaths("docs/FEATURES.md,docs/SYNC_OPS.md") }).ok).toBe(false);
     }
+  });
+});
+
+describe("fastPathBlocker", () => {
+  const pr = (over = {}) => ({
+    base: { ref: "main", repo: { default_branch: "main" } },
+    body: "slack-thread: C0C9HLJ9H3Q/",
+    labels: [],
+    ...over,
+  });
+
+  it("allows a PR into the default branch with no thread", () => {
+    expect(fastPathBlocker(pr())).toBeNull();
+  });
+
+  it("refuses another base branch, or an unknown one", () => {
+    expect(fastPathBlocker(pr({ base: { ref: "x", repo: { default_branch: "main" } } }))).toMatch(/default branch/);
+    expect(fastPathBlocker(pr({ base: { ref: "main" } }))).toMatch(/default branch/);
+  });
+
+  it("refuses a PR with a Slack thread or the feedback label", () => {
+    expect(fastPathBlocker(pr({ body: "slack-thread: C0C9HLJ9H3Q/1.2" }))).toMatch(/thread/);
+    expect(fastPathBlocker(pr({ labels: [{ name: "feedback" }] }))).toMatch(/feedback/);
   });
 });
