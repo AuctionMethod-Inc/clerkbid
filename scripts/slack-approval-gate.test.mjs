@@ -3,7 +3,11 @@ import {
   channelAllowed,
   classifyApproverMessage,
   decide,
+  fastPathBlocker,
+  fastPathDecision,
   inDeployWindow,
+  normalizePath,
+  parseFastPaths,
   isAppPost,
   isFullMember,
   localMinutes,
@@ -800,5 +804,90 @@ describe("a typed hold that mentions the Claude app still holds", () => {
       cfg({ messages: [readyAt("100.0"), typedHold("101.0"), { user: DANIEL, text: "approve", ts: "102.0" }] })
     );
     expect(v.ok).toBe(true);
+  });
+});
+
+describe("fast path", () => {
+  const allowed = parseFastPaths("docs/FEATURES.md, docs/SYNC_OPS.md,notes/");
+  const f = (filename, previous_filename) => ({ filename, previous_filename });
+
+  it("parses a comma list and ignores blanks", () => {
+    expect(parseFastPaths(" a, b ,, c/ ")).toEqual(["a", "b", "c/"]);
+    expect(parseFastPaths("")).toEqual([]);
+    expect(parseFastPaths(undefined)).toEqual([]);
+  });
+
+  it("passes when every file is listed, by exact file or folder", () => {
+    const r = fastPathDecision({ files: [f("docs/FEATURES.md"), f("notes/a/b.md")], allowed });
+    expect(r.ok).toBe(true);
+  });
+
+  it("blocks when any one file is not listed", () => {
+    const r = fastPathDecision({ files: [f("docs/FEATURES.md"), f("app/page.tsx")], allowed });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toContain("app/page.tsx");
+  });
+
+  it("matches files exactly, not by prefix", () => {
+    expect(fastPathDecision({ files: [f("docs/FEATURES.md.bak")], allowed }).ok).toBe(false);
+    expect(fastPathDecision({ files: [f("docs/FEATURES.mdx")], allowed }).ok).toBe(false);
+    expect(fastPathDecision({ files: [f("notes-extra/a.md")], allowed }).ok).toBe(false);
+    expect(fastPathDecision({ files: [f("notes/")], allowed }).ok).toBe(false);
+  });
+
+  it("checks the old name of a renamed file", () => {
+    expect(fastPathDecision({ files: [f("notes/help.md", "docs/clerkbid_help.md")], allowed }).ok).toBe(false);
+    expect(fastPathDecision({ files: [f("notes/a.md", "notes/b.md")], allowed }).ok).toBe(true);
+  });
+
+  it("rejects paths that could escape or confuse the match", () => {
+    for (const p of ["notes/../app/page.tsx", "/notes/a.md", "notes//a.md", "notes/./a.md", "notes\\a.md"]) {
+      expect(normalizePath(p)).toBeNull();
+      expect(fastPathDecision({ files: [f(p)], allowed }).ok).toBe(false);
+    }
+  });
+
+  it("is off with an empty list, an empty PR, or a possibly incomplete file list", () => {
+    expect(fastPathDecision({ files: [f("docs/FEATURES.md")], allowed: [] }).ok).toBe(false);
+    expect(fastPathDecision({ files: [], allowed }).ok).toBe(false);
+    expect(fastPathDecision({ files: [f("docs/FEATURES.md")], allowed, truncated: true }).ok).toBe(false);
+  });
+
+  it("never allows the things the allowlist is meant to exclude", () => {
+    for (const p of [
+      "CLAUDE.md",
+      ".claude/feedback-loop/ROUTINE.md",
+      ".claude/settings.json",
+      ".github/workflows/slack-approval.yml",
+      "scripts/slack-approval-gate.mjs",
+      "docs/clerkbid_help.md",
+      "docs/FEEDBACK_LOOP_PLAN.md",
+      "terms/clerkbid_user_agreement.md",
+    ]) {
+      expect(fastPathDecision({ files: [f(p)], allowed: parseFastPaths("docs/FEATURES.md,docs/SYNC_OPS.md") }).ok).toBe(false);
+    }
+  });
+});
+
+describe("fastPathBlocker", () => {
+  const pr = (over = {}) => ({
+    base: { ref: "main", repo: { default_branch: "main" } },
+    body: "slack-thread: C0C9HLJ9H3Q/",
+    labels: [],
+    ...over,
+  });
+
+  it("allows a PR into the default branch with no thread", () => {
+    expect(fastPathBlocker(pr())).toBeNull();
+  });
+
+  it("refuses another base branch, or an unknown one", () => {
+    expect(fastPathBlocker(pr({ base: { ref: "x", repo: { default_branch: "main" } } }))).toMatch(/default branch/);
+    expect(fastPathBlocker(pr({ base: { ref: "main" } }))).toMatch(/default branch/);
+  });
+
+  it("refuses a PR with a Slack thread or the feedback label", () => {
+    expect(fastPathBlocker(pr({ body: "slack-thread: C0C9HLJ9H3Q/1.2" }))).toMatch(/thread/);
+    expect(fastPathBlocker(pr({ labels: [{ name: "feedback" }] }))).toMatch(/feedback/);
   });
 });
