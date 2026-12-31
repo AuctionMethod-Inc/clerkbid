@@ -33,19 +33,33 @@ does nothing. So there are two ways to post, and they do different jobs:
   mentions whoever must act. Slack shows it as coming from the app, so it
   notifies. It carries no information the connector post lacks.
 
-Send a nudge, in the same thread, right after the connector post, whenever a
-post waits on a person: "ready", a proposal (`needs-design`), a question
-(`waiting-on-human`), `Blocked on #<n>:`, SQL for a migration, an env var
-name. Do not nudge for what waits on nobody: triage verdicts that need no
-answer, PR links, `shipped`. A mention that needs no action teaches people to
-ignore mentions.
+Send a nudge, in the same thread, only for these two posts (timing is under
+**Re-nudge** below; not right after the connector post): "ready" (a PR waiting for approval) and a question
+(`waiting-on-human`). Do not nudge for anything else: proposals
+(`needs-design`), `Blocked on #<n>:`, SQL for a migration, env var names,
+triage verdicts, PR links, `shipped`. Those still appear in the digest. A
+mention that needs no action teaches people to ignore mentions.
 
-The digest (step 7) and any step 8 message are posted top level through the
-bot instead of the connector, so they are one post, not two.
+Nudges always stay in the item's own thread; never post one top level. Only
+the digest (step 7) is posted top level, through the bot instead of the
+connector, so it is one post, not two.
 
-Text: `<@U2QG6THFA> <@U04T8JF0G0P> <what is needed>: <short title>, #<n>.
-Details above.` Mention only who can act; Daniel and Killian both when either
-can. Never write "ready" followed by a sha in a nudge.
+Text: `<@U04T8JF0G0P> <what is needed>: <short title>, #<n>. Details above.`
+Mention only Killian, plus Shane on a "ready" nudge (step 3). Do not mention
+Daniel in any nudge or digest. Never
+write "ready" followed by a sha in a nudge.
+
+**Re-nudge.** Each run, check every item whose latest "ready" post or
+question still waits on a person. Only messages a person typed count as replies
+or approvals: skip app and bot posts (an `app_id`, a `bot_id`, or a "Sent using"
+footer), including your own. A question waits until Daniel or Killian replies.
+A "ready" post waits until Daniel or Killian replies, or someone on the
+approver list approves it. Time each wait from its own post, and count only
+nudges sent after that post. A `Nudge failed:` line counts as a nudge sent at
+that time. If there is none and the post is at least 4 hours old, send the
+first nudge. If the newest one is at least 24 hours old, send another, in the
+same thread, with the same text. Never nudge one wait more than once in 24
+hours.
 
 Send it with (omit `thread_ts` for a top-level post; check the reply says
 `"ok":true`):
@@ -64,10 +78,10 @@ look for, and you must not look for one or try to read the secret some other
 way. Use this call only for `chat.postMessage` to `C0C9HLJ9H3Q`. If Slack
 returns `"ok":false` (`not_authed` or `invalid_auth` mean the secret is not
 attached), do not retry or stop the run: add one line to the connector post's
-thread, `Nudge failed: <Slack error code>`, and continue. For the digest and
-step 8 messages, which have no connector post, post the same text through the
-connector as a top-level message instead, with `Nudge failed: <Slack error
-code>` as its last line, so the content is not lost.
+thread, `Nudge failed: <Slack error code>`, and continue. For the digest,
+which has no connector post, post the same text through the connector as a
+top-level message instead, with `Nudge failed: <Slack error code>` as its last
+line, so the content is not lost.
 
 ## Each run, in this order
 
@@ -122,8 +136,8 @@ code>` as its last line, so the content is not lost.
    ```
 
    Post a fresh one after every push; the gate ignores earlier approvals.
-   Follow each with a nudge (see "How you post"). The nudge for a "ready"
-   post also mentions Shane (`<@U0A28QBR9NE>`), so he knows there is
+   If nobody replies, it gets a nudge after 4 hours (see "How you post").
+   That nudge also mentions Shane (`<@U0A28QBR9NE>`), so he knows there is
    something to test.
 
    Shane's findings. On every run, for every PR you steward, read every reply
@@ -205,10 +219,8 @@ code>` as its last line, so the content is not lost.
    Daniel or Killian, each with a link to its Slack thread, and post it as one
    top-level message in the channel, through the bot (see "How you post").
    Post it at most once a day, never again
-   after that: on the first run after 8:00 am ET, or earlier if step 8 posts a
-   message and no digest has gone out yet today (put the digest in that
-   message, so it is one post, not two). Check the channel for today's digest
-   before posting. Skip it when the list is empty. Collect:
+   after that: on the first run after 8:00 am ET. Check the channel for
+   today's digest before posting. Skip it when the list is empty. Collect:
 
    - PRs whose latest "ready" post has no approval yet: "needs approval".
    - PRs approved but not merged (waiting for the deploy window, or the
@@ -232,13 +244,15 @@ code>` as its last line, so the content is not lost.
    Waiting on you (<n> items)
    - Needs approval: <short title>, #<n>, waiting <age>. <thread link>
    - Needs an answer: <short title>, #<n>, waiting <age>: "<the question>". <thread link>
-   <@U2QG6THFA> <@U04T8JF0G0P>
+   <@U04T8JF0G0P>
    ```
 
    Read thread state from Slack, not from labels alone: an item whose latest
    reply from Daniel or Killian already answers it is not waiting.
 
-8. **Stop.** Post a channel-level message only if a human needs to act today.
+8. **Stop.** Send any nudge that is due under **Re-nudge** (see "How you
+   post"), and nothing else. No channel-level message. An item with no thread
+   yet gets nothing.
 
 ## Never
 
